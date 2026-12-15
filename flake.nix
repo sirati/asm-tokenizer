@@ -24,6 +24,12 @@
     # version's pkgs) so `python314.pkgs.dedup-hashmap` resolves.
     dedup-hashmap.url = "path:./dedup_hashmap";
     dedup-hashmap.inputs.nixpkgs.follows = "nixpkgs";
+    # Standalone bounded asynchronous preparation pool, Rust data-loader
+    # interface, bridge IPC, and CPU executor (replaces the former in-tree
+    # `async_ready_pool/` prototype branches). The overlay below injects
+    # `async-data-loader` and `async-ready-pool` into every Python package set.
+    async-data-loader.url = "github:sirati/async-dataloader-pyrs/7ddda9224bef394c485393c8fc6e7a48b9e83cec";
+    async-data-loader.inputs.nixpkgs.follows = "nixpkgs";
     gitignore = {
       url = "github:hercules-ci/gitignore.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -38,6 +44,7 @@
       dynamic-runner,
       nix-docker-layered-image,
       dedup-hashmap,
+      async-data-loader,
       gitignore,
     }:
     let
@@ -131,6 +138,10 @@
             # Python package set, so `pkgs.python314.pkgs.dedup-hashmap`
             # is in scope.
             dedup-hashmap.overlays.default
+            # Injects `async-data-loader` (and alias `async-ready-pool`) into
+            # every Python package set, so `pkgs.python314.pkgs.async-data-loader`
+            # is in scope.
+            async-data-loader.overlays.default
           ];
         };
 
@@ -179,6 +190,7 @@
             python-pkgs: [
               python-pkgs.numpy
               python-pkgs.dedup-hashmap
+              python-pkgs.async-data-loader
               python-pkgs.xxhash
               python-pkgs.portalocker
             ]
@@ -207,7 +219,7 @@
             )
             from tokenizer.aligned_data.loader import vector_batch  # noqa: F401
             from tokenizer.token_manager import VocabularyManager
-            import numpy, dedup_hashmap, xxhash, portalocker  # noqa: F401
+            import numpy, dedup_hashmap, async_ready_pool, xxhash, portalocker  # noqa: F401
             assert VocabularyManager is not None
             print("memmap-loader import gate OK (ghidra/angr/pyghidra absent)")
           '';
@@ -272,10 +284,13 @@
           websockets
           xxhash
         ])
-        # `dedup-hashmap` has a dash in its attr name; `with python-pkgs;`
-        # would parse the bare identifier as subtraction, so it ships via
-        # explicit attribute access alongside the `with`-block.
-        ++ [ python-pkgs.dedup-hashmap ];
+        # `dedup-hashmap` and `async-data-loader` have dashes in their attr names;
+        # `with python-pkgs;` would parse bare identifiers as subtraction, so they
+        # ship via explicit attribute access alongside the `with`-block.
+        ++ [
+          python-pkgs.dedup-hashmap
+          python-pkgs.async-data-loader
+        ];
 
       devPythonPackages =
         python-pkgs: with python-pkgs; [
@@ -360,6 +375,8 @@
           runnerWheel = pkgs.python314.pkgs.dynamic-runner;
           # In-tree pyo3 wheel for the memmap-builder primary dedup map.
           dedupHashmapWheel = pkgs.python314.pkgs.dedup-hashmap;
+          # External pyo3 wheel for the bounded asynchronous preparation pool.
+          asyncDataLoaderWheel = pkgs.python314.pkgs.async-data-loader;
           inherit (gitignore.lib) gitignoreSource;
           semanticLayering = nix-docker-layered-image.lib.${system}.semanticLayering;
 
@@ -600,6 +617,11 @@
               {
                 name = "dedup-hashmap-wheel";
                 roots = [ dedupHashmapWheel ];
+                isolate = true;
+              }
+              {
+                name = "async-data-loader-wheel";
+                roots = [ asyncDataLoaderWheel ];
                 isolate = true;
               }
               {
